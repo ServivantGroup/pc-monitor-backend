@@ -1,6 +1,14 @@
 // =====================================================================
 //  ServiVant Monitor — servidor (Render)
-//  Version 2.1 - 07/12/2026
+//  Version 2.2 - 07/12/2026
+//    2.2: mando de la Torre (pc1): abrir sesion, cerrar sesion, reiniciar y
+//         apagar desde la app, confirmado con la huella del movil (WebAuthn,
+//         verificado aqui con crypto, sin librerias). La orden la recoge el
+//         Agente PC Monitor de la Torre (corre como SISTEMA desde el arranque,
+//         tambien con la pantalla de contraseña). El agente da la señal de la
+//         Torre aunque no haya sesion y dice si hay sesion abierta. La huella
+//         registrada la guarda tambien el agente: si Render se reinicia, se
+//         la vuelve a pasar.
 //    2.1: apartado Servidores nuevo (híbrido aprobado 07/12/2026):
 //         - cada servidor manda sus webs (las que viven en él) con su última
 //           copia y 2 cifras; Render mira cada web desde Internet (cada 60 s)
@@ -357,6 +365,155 @@ async function estadoVanty() {
 // =============================================
 //  /estado: lo que pinta la app nueva
 // =============================================
+// =============================================
+//  MANDO DE LA TORRE (2.2)
+//  App -> (huella) -> Render guarda la orden -> el agente de la Torre
+//  la recoge cada pocos segundos, la hace y devuelve el resultado.
+// =============================================
+const MANDO_PCS = ["pc1"];                       // solo la Torre
+const ACCIONES = {
+  abrir: "Abrir sesión", cerrar: "Cerrar sesión", reiniciar: "Reiniciar", apagar: "Apagar",
+};
+const RETO_MS = 2 * 60 * 1000;                   // un reto vale 2 min
+const RECOGER_MS = 60 * 1000;                    // si el agente no la recoge en 60 s, falla
+const AGENTE_MS = 30 * 1000;                     // agente sin dar señal en 30 s = no está
+let huella = null;                               // { id, spki, alg } (base64url)
+const retos = new Map();                         // reto -> { tipo, pc, accion, ts }
+const ordenes = {};                              // pc -> { id, accion, ts, estado, detalle, fin }
+const agentes = {};                              // pc -> { ts, sesion }
+
+const b64u = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const deB64u = (s) => Buffer.from(String(s || "").replace(/-/g, "+").replace(/_/g, "/"), "base64");
+const sha256 = (b) => crypto.createHash("sha256").update(b).digest();
+const huellaId = () => (huella ? sha256(huella.id + "|" + huella.spki).toString("hex").slice(0, 16) : "");
+
+function igualSeguro(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (!a || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+function origenDe(req) { return String(req.get("x-forwarded-proto") || req.protocol).split(",")[0].trim() + "://" + req.get("host"); }
+function rpDe(req) { return String(req.get("host") || "").split(":")[0]; }
+function nuevoReto(datos) {
+  const ahora = Date.now();
+  for (const [k, v] of retos) if (ahora - v.ts > RETO_MS) retos.delete(k);
+  const r = b64u(crypto.randomBytes(32));
+  retos.set(r, { ...datos, ts: ahora });
+  return r;
+}
+// Comprueba clientDataJSON: tipo, reto (y lo gasta), origen
+function leerClientData(req, cdB64, tipo) {
+  let cd;
+  try { cd = JSON.parse(deB64u(cdB64).toString("utf8")); } catch (e) { return { error: "datos de la huella ilegibles" }; }
+  if (cd.type !== tipo) return { error: "tipo de huella incorrecto" };
+  const r = retos.get(cd.challenge);
+  if (!r || Date.now() - r.ts > RETO_MS) return { error: "la confirmación ha caducado, vuelve a pulsar" };
+  retos.delete(cd.challenge);
+  if (cd.origin !== origenDe(req)) return { error: "origen no permitido" };
+  return { reto: r };
+}
+
+// --- Registrar la huella del móvil (una vez, con la clave del monitor)
+app.post("/mando/registro/inicio", (req, res) => {
+  if (!igualSeguro((req.body || {}).clave, process.env.MONITOR_CLAVE)) return res.status(403).json({ error: "La clave no es correcta." });
+  res.json({ reto: nuevoReto({ tipo: "registro" }), rpId: rpDe(req), usuario: b64u(crypto.randomBytes(16)) });
+});
+app.post("/mando/registro/fin", (req, res) => {
+  const b = req.body || {};
+  if (!igualSeguro(b.clave, process.env.MONITOR_CLAVE)) return res.status(403).json({ error: "La clave no es correcta." });
+  const c = leerClientData(req, b.clientDataJSON, "webauthn.create");
+  if (c.error) return res.status(400).json({ error: c.error });
+  if (c.reto.tipo !== "registro") return res.status(400).json({ error: "reto equivocado" });
+  const alg = Number(b.alg);
+  if (![-7, -257].includes(alg)) return res.status(400).json({ error: "tipo de llave no admitido" });
+  try { crypto.createPublicKey({ key: deB64u(b.spki), format: "der", type: "spki" }); }
+  catch (e) { return res.status(400).json({ error: "llave pública ilegible" }); }
+  huella = { id: String(b.id), spki: String(b.spki), alg };
+  res.json({ ok: true });
+});
+
+// --- Pedir una orden: primero el reto, luego la orden firmada con la huella
+app.post("/mando/reto", (req, res) => {
+  const { pc, accion } = req.body || {};
+  if (!MANDO_PCS.includes(pc) || !ACCIONES[accion]) return res.status(400).json({ error: "orden no válida" });
+  if (!huella) return res.json({ sinHuella: true });
+  res.json({ reto: nuevoReto({ tipo: "orden", pc, accion }), credId: huella.id, rpId: rpDe(req) });
+});
+app.post("/mando/orden", (req, res) => {
+  const b = req.body || {};
+  if (!huella) return res.status(400).json({ error: "No hay huella registrada." });
+  if (b.id !== huella.id) return res.status(403).json({ error: "Esa huella no es la registrada." });
+  const c = leerClientData(req, b.clientDataJSON, "webauthn.get");
+  if (c.error) return res.status(400).json({ error: c.error });
+  const { pc, accion } = c.reto;
+  if (c.reto.tipo !== "orden" || pc !== b.pc || accion !== b.accion) return res.status(400).json({ error: "reto equivocado" });
+  const auth = deB64u(b.authenticatorData);
+  if (auth.length < 37) return res.status(400).json({ error: "datos de la huella incompletos" });
+  if (!auth.subarray(0, 32).equals(sha256(rpDe(req)))) return res.status(400).json({ error: "la huella no es de esta app" });
+  const flags = auth[32];
+  if (!(flags & 0x01) || !(flags & 0x04)) return res.status(403).json({ error: "falta confirmar con la huella" });
+  const firmado = Buffer.concat([auth, sha256(deB64u(b.clientDataJSON))]);
+  let valida = false;
+  try {
+    valida = crypto.verify("sha256", firmado, { key: deB64u(huella.spki), format: "der", type: "spki" }, deB64u(b.signature));
+  } catch (e) { valida = false; }
+  if (!valida) return res.status(403).json({ error: "La firma de la huella no cuadra." });
+  const o = ordenes[pc];
+  if (o && (o.estado === "pendiente" || o.estado === "en curso")) return res.status(409).json({ error: "Ya hay una orden en marcha." });
+  ordenes[pc] = { id: b64u(crypto.randomBytes(9)), accion, ts: Date.now(), estado: "pendiente", detalle: "", fin: 0 };
+  res.json({ ok: true });
+});
+
+// --- El agente de la Torre: señal, sesión y recogida de órdenes (con la clave)
+app.post("/mando/agente", (req, res) => {
+  if (!claveOk(req)) return res.status(403).json({ error: "clave" });
+  const b = req.body || {};
+  const pc = String(b.pc || "").toLowerCase();
+  if (!MANDO_PCS.includes(pc)) return res.status(400).json({ error: "pc" });
+  const ahora = Date.now();
+  agentes[pc] = { ts: ahora, sesion: String(b.sesion || "").slice(0, 80) };
+  lastSeen[pc] = ahora;                          // la Torre está encendida aunque no haya sesión
+  // La huella: si Render la ha perdido (reinicio), la trae el agente
+  if (!huella && b.huella && b.huella.id && b.huella.spki) {
+    try { crypto.createPublicKey({ key: deB64u(b.huella.spki), format: "der", type: "spki" }); huella = { id: String(b.huella.id), spki: String(b.huella.spki), alg: Number(b.huella.alg) }; } catch (e) {}
+  }
+  const r = { huellaId: huellaId() };
+  if (huella && b.huellaId !== r.huellaId) r.huella = huella;   // el agente guarda la nueva
+  if (!huella && !b.huella) r.necesitoHuella = true;
+  const o = ordenes[pc];
+  if (o && o.estado === "pendiente") {
+    if (ahora - o.ts > RECOGER_MS) { o.estado = "error"; o.detalle = "La Torre no ha recogido la orden."; o.fin = ahora; }
+    else { o.estado = "en curso"; r.orden = { id: o.id, accion: o.accion }; }
+  }
+  res.json(r);
+});
+app.post("/mando/resultado", (req, res) => {
+  if (!claveOk(req)) return res.status(403).json({ error: "clave" });
+  const b = req.body || {};
+  const o = ordenes[String(b.pc || "").toLowerCase()];
+  if (!o || o.id !== b.id) return res.status(404).json({ error: "orden" });
+  o.estado = ["ok", "ya", "error"].includes(b.estado) ? b.estado : "error";
+  o.detalle = String(b.detalle || "").slice(0, 300);
+  o.fin = Date.now();
+  res.json({ ok: true });
+});
+
+// Lo que la app necesita del mando de un PC (va dentro de /estado)
+function mandoDe(pc, online) {
+  const ahora = Date.now();
+  const a = agentes[pc];
+  const agente = !!(a && ahora - a.ts < AGENTE_MS);
+  const o = ordenes[pc];
+  if (o && o.estado === "pendiente" && ahora - o.ts > RECOGER_MS) { o.estado = "error"; o.detalle = "La Torre no ha recogido la orden."; o.fin = ahora; }
+  if (o && o.estado === "en curso" && ahora - o.ts > 5 * 60 * 1000) { o.estado = "error"; o.detalle = "La Torre no ha dicho cómo ha ido."; o.fin = ahora; }
+  const ver = o && (o.estado === "pendiente" || o.estado === "en curso" || ahora - o.fin < 3 * 60 * 1000);
+  return {
+    agente, online, huella: !!huella,
+    sesion: agente ? a.sesion : null,
+    orden: ver ? { accion: o.accion, nombre: ACCIONES[o.accion], estado: o.estado, detalle: o.detalle, ts: o.ts, fin: o.fin } : null,
+  };
+}
+
 app.get("/estado", async (req, res) => {
   const now = Date.now();
   const fresco = (id, ms) => informes[id] && now - informes[id].ts < ms;
@@ -371,7 +528,7 @@ app.get("/estado", async (req, res) => {
       const sOn = sts > 0 && now - sts < TIMEOUT_MS;
       det.lineas.unshift({ k: s.name, v: sOn ? "En marcha" : "Parado", ok: online ? sOn : null });
     });
-    return {
+    const it = {
       id: d.id, nombre: d.corto, icono: "pc",
       estado: online ? "on" : "off",
       etiqueta: online ? "Encendido" : "Apagado",
@@ -379,6 +536,16 @@ app.get("/estado", async (req, res) => {
       sinDatos: online && !fresco(d.id, TIMEOUT_MS),
       detalle: det,
     };
+    // 2.2: mando de la Torre. Con la pantalla de contraseña no hay monitor
+    // (arranca al iniciar sesión): la señal la da el agente.
+    if (MANDO_PCS.includes(d.id)) {
+      it.mando = mandoDe(d.id, online);
+      if (it.mando.agente) {
+        det.lineas.unshift({ k: "Sesión", v: it.mando.sesion || "Pantalla de contraseña", ok: it.mando.sesion ? true : null });
+        if (!it.mando.sesion) it.sinDatos = false;
+      }
+    }
+    return it;
   });
 
   // ---- Servidores
