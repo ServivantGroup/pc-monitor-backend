@@ -1,6 +1,12 @@
 // =====================================================================
 //  ServiVant Monitor — servidor (Render)
-//  Version 2.0 - 28/11/2026
+//  Version 2.1 - 07/12/2026
+//    2.1: apartado Servidores nuevo (híbrido aprobado 07/12/2026):
+//         - cada servidor manda sus webs (las que viven en él) con su última
+//           copia y 2 cifras; Render mira cada web desde Internet (cada 60 s)
+//         - versiones con color: verde al día, amarillo actualización,
+//           rojo grave (actualización de seguridad de Debian)
+//         - raya de la tarjeta con el color del peor estado
 //    2.0: pantalla nueva por apartados (PC, Servidores, n8n, Vanty).
 //         - /heartbeat y /status siguen igual (los PC con el monitor viejo
 //           siguen saliendo encendidos/apagados).
@@ -223,16 +229,52 @@ function limpiar(datos) {
     lineas: (Array.isArray(d.lineas) ? d.lineas : []).slice(0, 20).map((l) => ({
       k: txt(l.k, 40), v: txt(l.v, 60), ok: l.ok === true ? true : l.ok === false ? false : null,
     })),
-    versiones: (Array.isArray(d.versiones) ? d.versiones : []).slice(0, 20).map((v) => ({
-      k: txt(v.k, 30), v: txt(v.v, 30), nueva: v.nueva ? txt(v.nueva, 30) : "",
+    versiones: (Array.isArray(d.versiones) ? d.versiones : []).slice(0, 24).map((v) => ({
+      k: txt(v.k, 30), v: txt(v.v, 30), nueva: v.nueva ? txt(v.nueva, 30) : "", grave: v.grave === true,
+    })),
+    papel: txt(d.papel, 20),
+    webs: (Array.isArray(d.webs) ? d.webs : []).slice(0, 20).map((w) => ({
+      d: txt(w.d, 60).toLowerCase(), copia: Number(w.copia) || 0, copiaOk: w.copiaOk === true ? true : w.copiaOk === false ? false : null,
+    })).filter((w) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(w.d)),
+    cifras: (Array.isArray(d.cifras) ? d.cifras : []).slice(0, 3).map((c) => ({
+      v: txt(c.v, 16), k: txt(c.k, 24), ok: c.ok === true ? true : c.ok === false ? false : null,
     })),
   };
+}
+
+// Cada web vista desde Internet (como un visitante), cada 60 s como mucho
+const webCache = {}; // dominio -> { ts, ms, codigo }
+async function mirarWeb(d) {
+  const c = webCache[d];
+  if (c && Date.now() - c.ts < 60 * 1000) return c;
+  const t0 = Date.now();
+  const r = await pedir("https://" + d + "/", { timeout: 10000, headers: { "User-Agent": "Mozilla/5.0 (ServiVant Monitor)" } });
+  const res = { ts: Date.now(), ms: r ? Date.now() - t0 : 0, codigo: r ? r.status : 0 };
+  webCache[d] = res;
+  return res;
+}
+function estadoWeb(m) {
+  if (!m || !m.codigo) return { txt: "No responde", ok: false };
+  if (m.codigo >= 200 && m.codigo < 400) return { txt: (m.ms / 1000).toFixed(1).replace(".", ",") + " s", ok: true };
+  if (m.codigo === 503) return { txt: "Mantenimiento", ok: null };
+  return { txt: "Error " + m.codigo, ok: false };
 }
 
 function minis(det) {
   const m = det.lineas.filter((l) => l.ok !== null).map((l) => (l.ok ? "ok" : "mal"));
   if (det.versiones.some((v) => v.nueva)) m.push("aviso");
   return m.slice(0, 8);
+}
+
+// Resumen de versiones para la tarjeta del servidor
+function resumenVersiones(det) {
+  const graves = det.versiones.filter((v) => v.grave).length;
+  const nuevas = det.versiones.filter((v) => v.nueva && !v.grave).length;
+  if (!graves && !nuevas) return { txt: "✓ versiones al día", clase: "ok" };
+  const p = [];
+  if (nuevas) p.push(nuevas === 1 ? "1 actualización" : nuevas + " actualizaciones");
+  if (graves) p.push(graves === 1 ? "1 grave" : graves + " graves");
+  return { txt: p.join(" · "), clase: graves ? "ko" : "am" };
 }
 
 function nuevasTxt(det) {
@@ -340,22 +382,37 @@ app.get("/estado", async (req, res) => {
   });
 
   // ---- Servidores
-  const servidores = SERVIDORES.map((s) => {
+  const servidores = await Promise.all(SERVIDORES.map(async (s) => {
     const ok = fresco(s.id, TIMEOUT_INFORME_MS);
     const det = limpiar(ok ? informes[s.id].datos : null);
     const malas = det.lineas.some((l) => l.ok === false);
+    // Sus webs, vistas desde Internet
+    const vistas = await Promise.all(det.webs.map((w) => mirarWeb(w.d)));
+    det.webs = det.webs.map((w, i) => {
+      const e = estadoWeb(vistas[i]);
+      return { d: w.d, fuera: e.txt, fueraOk: e.ok, copia: w.copia, copiaOk: w.copiaOk };
+    });
+    const websMal = det.webs.some((w) => w.fueraOk === false || w.copiaOk === false);
+    const websBien = det.webs.filter((w) => w.fueraOk !== false).length;
+    if (ok) det.cifras.unshift({ v: String(websBien), k: websBien === 1 ? "web bien" : "webs bien", ok: websBien === det.webs.length });
+    const rv = resumenVersiones(det);
+    const graves = det.versiones.some((v) => v.grave);
+    const nuevas = det.versiones.some((v) => v.nueva);
+    // Raya de arriba: el peor estado. Piloto: si el servidor funciona.
+    const raya = !ok ? "r" : (graves || malas || websMal) ? "r" : nuevas ? "y" : "";
     return {
       id: s.id, nombre: s.nombre, icono: s.icono,
-      estado: ok ? (malas ? "warn" : "on") : "off",
-      etiqueta: ok ? "Encendido" : "Sin señal",
+      estado: ok ? "on" : "off",
+      etiqueta: ok ? (det.papel || "Encendido") : "Sin señal",
+      raya,
       ts: informes[s.id] ? informes[s.id].ts : 0,
-      vis: ok ? (nuevasTxt(det) || det.resumen) : "",
-      visClase: ok && (malas || nuevasTxt(det)) ? "am" : "",
-      mini: ok ? minis(det) : [],
+      vis: ok ? rv.txt : "",
+      visClase: ok ? rv.clase : "",
+      mini: [],
       sinDatos: !ok,
       detalle: det,
     };
-  });
+  }));
 
   // ---- n8n
   const ultima = await ultimaN8n();
