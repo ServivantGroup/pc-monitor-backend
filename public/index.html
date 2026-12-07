@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ServiVant Monitor</title>
   <link rel="manifest" href="manifest.json" />
-  <!-- ServiVant Monitor · app v2.0 (28/11/2026) · PC, Servidores, n8n y Vanty -->
+  <!-- ServiVant Monitor · app v2.1 (07/12/2026) · PC, Servidores (webs y versiones con color), n8n y Vanty -->
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -78,6 +78,32 @@
     .msg .h { color: #cfd6e2; font-weight: 600; width: 92px; } .msg .d { width: 84px; } .msg .in { color: var(--azul2); } .msg .out { color: var(--verde2); } .msg .n { color: var(--txt2); margin-left: auto; }
     .nada { font-size: 13px; color: var(--txt3); padding: 6px 0 4px; }
     .pie { font-size: 11px; color: #596273; text-align: center; margin-top: 4px; }
+    /* Servidores (2.1): raya del peor estado, webs, cifras y versiones con color */
+    .card.r-r { box-shadow: inset 0 3px 0 var(--rojo); } .card.r-y { box-shadow: inset 0 3px 0 var(--ambar); }
+    .si.c { stroke: #3b9cff; stroke-width: 2.1; } .si.v { stroke: #ff8a3d; stroke-width: 2.1; }
+    .vis.ok { color: var(--verde2); } .vis.ko { color: var(--rojo2); }
+    .webs { display: flex; justify-content: center; gap: 4px; margin-top: 9px; flex-wrap: wrap; }
+    .w { width: 22px; height: 22px; border-radius: 7px; background: #fff; position: relative; flex: none; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 800; color: #0b0e13; }
+    .w img { width: 18px; height: 18px; border-radius: 4px; display: block; }
+    .w::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--verde); border: 1.5px solid var(--card); }
+    .w.mal::after { background: var(--rojo); } .w.gris::after { background: #6b7280; }
+    .cif { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 2px; }
+    .cif div { background: #171e2a; border-radius: 10px; padding: 8px 4px; text-align: center; }
+    .cif b { display: block; font-size: 16px; } .cif span { font-size: 11px; color: var(--txt3); }
+    .cab { display: flex; font-size: 10.5px; color: var(--txt3); text-transform: uppercase; letter-spacing: 1px; padding: 2px 0 4px; }
+    .cab span:first-child { flex: 1; padding-left: 32px; } .cab span:last-child { width: 74px; text-align: right; }
+    .wl { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--linea); font-size: 13px; }
+    .wl .n { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wl .t { font-size: 12px; text-align: right; } .wl .c { font-size: 12px; width: 74px; text-align: right; color: var(--txt2); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip { font-size: 11.5px; border-radius: 8px; padding: 5px 8px; font-weight: 500; }
+    .chip b { font-weight: 700; }
+    .chip.g { background: rgba(34,197,94,.13); color: #86efac; } .chip.g b { color: #bbf7d0; }
+    .chip.y { background: rgba(245,158,11,.16); color: var(--ambar2); } .chip.y b { color: #fde68a; }
+    .chip.r { background: rgba(239,68,68,.18); color: #fca5a5; } .chip.r b { color: #fecaca; }
+    .ley { display: flex; gap: 12px; font-size: 11px; color: var(--txt3); margin: 8px 0 4px; }
+    .ley span { display: flex; align-items: center; gap: 5px; } .ley i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .sub em { font-style: normal; letter-spacing: 0; text-transform: none; float: right; }
     .empty-state { text-align: center; padding: 60px 20px; color: var(--txt3); font-size: 13px; line-height: 2; }
     .config-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 100; align-items: flex-end; }
     .config-overlay.open { display: flex; }
@@ -109,11 +135,11 @@
 </div>
 
 <script>
-// ServiVant Monitor · app v2.0 (28/11/2026)
+// ServiVant Monitor · app v2.1 (07/12/2026)
 const ICONOS = {
   pc: '<svg class="si" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
-  casa: '<svg class="si" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>',
-  vps: '<svg class="si" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg>',
+  casa: '<svg class="si c" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>',
+  vps: '<svg class="si v" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg>',
   n8n: '<svg class="si" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7 11l3-4M7 13l3 4M14 7l3 4M14 17l3-4"/></svg>',
   escudo: '<svg class="si" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/></svg>',
   whatsapp: '<svg class="wa" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-7.7 13.6L3 21l4.5-1.2A9 9 0 1 0 12 3z"/></svg>'
@@ -180,6 +206,15 @@ function tarjeta(it, grupo) {
       (vis ? '<div class="vis" style="margin-top:4px">' + esc(vis) + '</div>' : '') + '</div>' +
       '<div class="flecha">' + (sel ? '⌄' : '›') + '</div></div>';
   }
+  if (grupo === 'servidores') {
+    const webs = ((it.detalle || {}).webs || []).map((w) => icoWeb(w)).join('');
+    return '<div class="card ' + it.estado + (it.raya ? ' r-' + it.raya : '') + sel + '" onclick="abrir(\'' + it.id + '\')">' +
+      '<div class="ico">' + (ICONOS[it.icono] || '') + '</div>' +
+      '<div class="nom">' + esc(it.nombre) + '</div>' +
+      '<div class="pil"><span class="led"></span>' + esc(it.etiqueta) + '</div>' +
+      (webs ? '<div class="webs">' + webs + '</div>' : '') +
+      '<div class="vis ' + (it.visClase || '') + '">' + esc(vis) + '</div></div>';
+  }
   return '<div class="card ' + it.estado + sel + '" onclick="abrir(\'' + it.id + '\')">' +
     '<div class="ico">' + (ICONOS[it.icono] || '') + '</div>' +
     '<div class="nom">' + esc(it.nombre) + '</div>' +
@@ -188,7 +223,57 @@ function tarjeta(it, grupo) {
     '<div class="mini">' + mini + '</div></div>';
 }
 
+// Icono de cada web: su favicon; si no carga, sus iniciales
+function iniciales(d) { const p = d.split('.')[0]; return p.slice(0, 2).toUpperCase(); }
+function icoWeb(w) {
+  const c = w.fueraOk === false || w.copiaOk === false ? ' mal' : w.fueraOk === null ? ' gris' : '';
+  return '<div class="w' + c + '" title="' + esc(w.d) + '"><img src="https://' + esc(w.d) + '/favicon.ico" alt="" onerror="this.replaceWith(document.createTextNode(\'' + esc(iniciales(w.d)) + '\'))"></div>';
+}
+function horaCopia(ts) { if (!ts) return 'sin datos'; const f = fecha(ts); return f.startsWith('Hoy | ') ? f.slice(6) : f.replace(' | ', ' '); }
+
+function detalleServidor(it) {
+  const d = it.detalle || {};
+  let h = '<div class="det"><h3>' + esc(it.nombre) + '<small>' + esc(d.desde ? 'encendido desde ' + fecha(d.desde) : (it.ts ? 'datos de ' + hace(it.ts) : '')) + '</small></h3>';
+  if (it.sinDatos) return h + '<div class="nada">Sin señal: no está mandando datos.</div></div>';
+  if ((d.cifras || []).length) {
+    h += '<div class="cif">' + d.cifras.map((c) => '<div><b class="' + (c.ok === true ? 'ok' : c.ok === false ? 'ko' : '') + '">' + esc(c.v) + '</b><span>' + esc(c.k) + '</span></div>').join('') + '</div>';
+  }
+  h += '<div class="sub">Sus webs</div>';
+  if (!(d.webs || []).length) h += '<div class="nada">Ninguna web vive ahora aquí.</div>';
+  else {
+    h += '<div class="cab"><span>Web</span><span>Desde fuera</span><span>Copia</span></div>';
+    d.webs.forEach((w) => {
+      h += '<div class="wl">' + icoWeb(w) + '<span class="n">' + esc(w.d) + '</span>' +
+        '<span class="t ' + (w.fueraOk === true ? 'ok' : w.fueraOk === false ? 'ko' : 'am') + '">' + esc(w.fuera) + '</span>' +
+        '<span class="c ' + (w.copiaOk === false ? 'ko' : '') + '">' + esc(horaCopia(w.copia)) + '</span></div>';
+    });
+  }
+  h += '<div class="sub">Servidor</div>';
+  (d.lineas || []).forEach((l) => {
+    const dc = l.ok === true ? 'dg' : l.ok === false ? 'dr' : '';
+    const vc = l.ok === true ? 'ok' : l.ok === false ? 'ko' : '';
+    h += '<div class="lin"><span class="k"><span class="dot ' + dc + '"></span>' + esc(l.k) + '</span><span class="v ' + vc + '">' + esc(l.v) + '</span></div>';
+  });
+  (d.barras || []).forEach((b) => {
+    const c = b.pct >= 90 ? 'ko' : b.pct >= 75 ? 'am' : '';
+    h += '<div class="lin"><span class="k">' + esc(b.k) + '</span><span class="v"><span class="bar"><i class="' + c + '" style="width:' + b.pct + '%"></i></span>' + b.pct + ' %</span></div>';
+  });
+  const vs = d.versiones || [];
+  if (vs.length) {
+    const g = vs.filter((v) => v.grave).length, n = vs.filter((v) => v.nueva && !v.grave).length;
+    const em = !g && !n ? '<em class="ok">' + vs.length + ' al día</em>' :
+      '<em>' + (n ? '<span class="am">' + n + ' por actualizar</span>' : '') + (n && g ? ' · ' : '') + (g ? '<span class="ko">' + g + ' grave' + (g > 1 ? 's' : '') + '</span>' : '') + '</em>';
+    h += '<div class="sub">Versiones' + em + '</div><div class="chips">' + vs.map((v) => {
+      const c = v.grave ? 'r' : v.nueva ? 'y' : 'g';
+      return '<span class="chip ' + c + '">' + esc(v.k) + ' <b>' + esc(v.v) + (v.nueva ? ' → ' + esc(v.nueva) : '') + (v.grave ? ' seguridad' : '') + '</b></span>';
+    }).join('') + '</div>';
+    h += '<div class="ley"><span><i style="background:#22c55e"></i>al día</span><span><i style="background:#f59e0b"></i>actualización</span><span><i style="background:#ef4444"></i>grave / seguridad</span></div>';
+  }
+  return h + '</div>';
+}
+
 function detalle(it, grupo) {
+  if (grupo === 'servidores') return detalleServidor(it);
   const d = it.detalle || {};
   let h = '<div class="det">';
   if (grupo !== 'vanty') {
